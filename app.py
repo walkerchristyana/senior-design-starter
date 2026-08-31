@@ -9,20 +9,22 @@ No deployment, no API keys, no model download required to get this
 running. It uses MockModelClient by default (see model_client.py).
 """
 
-from flask import Flask, render_template, request, jsonify
+from flask import Flask, render_template, request, jsonify, session
 
 from model_client import MockModelClient
 
 app = Flask(__name__)
+
+# Flask needs a secret key to store session data.
+# This is fine for this local homework application.
+app.secret_key = "senior-design-hw1"
+
 model_client = MockModelClient()
 
-# In-memory, single global conversation. Fine for a local demo app;
-# intentionally not session-based or persisted yet.
-#
-# TODO (HW1, "conversation history"): if you pick this feature, make
-# this real: persist history per session/user, and display the full
-# back-and-forth in the UI, not just the latest exchange.
-conversation = []
+
+def get_conversation():
+    """Return the conversation stored for the current browser session."""
+    return session.get("conversation", [])
 
 
 @app.route("/")
@@ -30,10 +32,17 @@ def index():
     return render_template("index.html")
 
 
+@app.route("/api/history", methods=["GET"])
+def history():
+    """Return the full conversation for the current session."""
+    return jsonify({"history": get_conversation()})
+
+
 @app.route("/api/chat", methods=["POST"])
 def chat():
     data = request.get_json(force=True)
     user_message = (data.get("message") or "").strip()
+
     if not user_message:
         return jsonify({"error": "message is required"}), 400
 
@@ -43,10 +52,23 @@ def chat():
     # string passed to model_client.chat() below.
     system_prompt = None
 
-    conversation.append({"role": "user", "content": user_message})
+    # Load this user's existing conversation.
+    conversation = get_conversation()
 
-    reply = model_client.chat(conversation, system_prompt=system_prompt)
+    conversation.append({
+        "role": "user",
+        "content": user_message
+    })
+
+    reply = model_client.chat(
+        conversation,
+        system_prompt=system_prompt
+    )
+
     conversation.append(reply)
+
+    # Save the updated conversation back into this user's session.
+    session["conversation"] = conversation
 
     response_payload = {"reply": reply["content"]}
 
@@ -66,8 +88,8 @@ def chat():
 
 @app.route("/api/reset", methods=["POST"])
 def reset():
-    """Clears the in-memory conversation. Useful while testing."""
-    conversation.clear()
+    """Clear the conversation for the current browser session."""
+    session.pop("conversation", None)
     return jsonify({"status": "ok"})
 
 
